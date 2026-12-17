@@ -1,0 +1,42 @@
+# Source for .github/workflows/cleanup-run-branches.yml in the public repo
+# unanimas-dotcom/insight-images. Kept here because a workflow in this repo
+# would run against this repo. Copy it there by hand when it changes.
+#
+# Cloud runs can push a run branch to insight-images but can't delete it (their
+# git proxy refuses branch deletes), so this deletes run branches once HubSpot
+# has had time to import their graphics (the user, 17 December 2026). It runs
+# on GitHub's own token for that repo and needs no secret.
+name: Delete old run branches
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # daily at 18:00 UTC, early morning in Sydney
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete run branches older than two days
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          cutoff=$(date -u -d '2 days ago' +%s)
+          gh api "repos/$REPO/branches" --paginate --jq '.[].name' | while read -r branch; do
+            [ "$branch" = "main" ] && continue
+            case "$branch" in
+              *[!A-Za-z0-9-]*) echo "Skipping $branch: not a run branch name"; continue ;;
+            esac
+            committed=$(gh api "repos/$REPO/commits/$branch" --jq '.commit.committer.date')
+            if [ "$(date -u -d "$committed" +%s)" -lt "$cutoff" ]; then
+              gh api -X DELETE "repos/$REPO/git/refs/heads/$branch"
+              echo "Deleted $branch (last commit $committed)"
+            else
+              echo "Kept $branch (last commit $committed)"
+            fi
+          done
